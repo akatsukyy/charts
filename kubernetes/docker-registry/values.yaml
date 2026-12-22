@@ -67,7 +67,8 @@ registry:
   tolerations: []
   priorityClassName: ""
   affinity: {}
-  podAnnotations: {}
+  podAnnotations:
+    registry.example.com/cd-rollout: "1"
   podLabels: {}
 
   # -------------------------------------------------------------------------
