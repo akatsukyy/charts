@@ -1,0 +1,71 @@
+name: Registry feature acceptance
+on:
+  push:
+    branches: [feat/registry-s3-provisioning]
+    paths:
+      - kubernetes/docker-registry/**
+      - .github/workflows/registry-feature.yml
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    if: github.repository == 'akatsukyy/charts'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.18.4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate chart and exercise isolated Registry backends
+        working-directory: kubernetes/docker-registry
+        run: |
+          set -eu
+          python -m pip install PyYAML==6.0.2 boto3==1.38.46 grpcio-tools==1.71.0 grpcio==1.71.0
+          helm lint . --strict --set registry.s3.existingSecret=storage
+          helm lint . --strict --set registry.storageBackend=filesystem
+          helm lint . --strict --set registry.s3.managed=true,registry.s3.adminSecret=admin,registry.s3.iamClientSecret=iam,provision.image=test
+          python -B test_render.py
+          chart=$PWD
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://github.com/seaweedfs/seaweedfs/releases/download/4.39/linux_amd64.tar.gz -o weed.tar.gz
+          curl -fsSL --retry 3 https://github.com/distribution/distribution/releases/download/v3.0.0/registry_3.0.0_linux_amd64.tar.gz -o registry.tar.gz
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/seaweedfs/seaweedfs/4.39/weed/pb/iam.proto -o iam.proto
+          sha256sum -c <<'SUMS'
+          d25a3f5d8f01a5c6e3f20566ef796f217f9314e6e8bf01169e12643096763773  weed.tar.gz
+          61c9a2c0d5981a78482025b6b69728521fbc78506d68b223d4a2eb825de5ca3d  registry.tar.gz
+          1a98b16a9991d80c6629b2205e746d8ac5b65d65474246410db4358f4a726817  iam.proto
+          SUMS
+          tar -xzf weed.tar.gz weed
+          tar -xzf registry.tar.gz registry
+          python -m grpc_tools.protoc -I. --python_out=. --grpc_python_out=. iam.proto
+          PYTHONPATH="$PWD" python -Bu "$chart/test_provision.py"
+
+  publish:
+    needs: acceptance
+    if: github.repository == 'akatsukyy/charts' && github.ref == 'refs/heads/feat/registry-s3-provisioning'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and publish provisioning runtime
+        working-directory: kubernetes/docker-registry
+        run: |
+          set -eu
+          image="ghcr.io/akatsukyy/registry-provision:$GITHUB_SHA"
+          docker build --label "org.opencontainers.image.source=https://github.com/akatsukyy/charts" -t "$image" - < Dockerfile.provision
+          docker run --network none --read-only "$image" python -B -c 'import boto3, grpc, iam_pb2_grpc'
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$image"

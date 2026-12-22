@@ -17,6 +17,7 @@ spec:
         {{- include "common.labels.standard" . | nindent 8 }}
         app.kubernetes.io/component: create-bucket
     spec:
+      automountServiceAccountToken: false
       restartPolicy: OnFailure
       {{- if .Values.imagePullSecret.enabled }}
       imagePullSecrets:
@@ -56,9 +57,6 @@ spec:
               
               echo "Creating bucket ${S3_BUCKET} if not exists..."
               mc mb --ignore-existing "seaweedfs/${S3_BUCKET}"
-
-              echo "Listing buckets..."
-              mc ls seaweedfs
 
               echo "Checking bucket ${S3_BUCKET} exists..."
               mc stat "seaweedfs/${S3_BUCKET}"

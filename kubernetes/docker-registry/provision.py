@@ -62,6 +62,24 @@ def client(keys):
                                       connect_timeout=4, read_timeout=8, retries={"max_attempts": 1}))
 
 
+def iam_channel(root=Path("/var/run/registry-iam")):
+    import grpc
+
+    credentials = grpc.ssl_channel_credentials(
+        root_certificates=(root / "ca.crt").read_bytes(),
+        private_key=(root / "tls.key").read_bytes(),
+        certificate_chain=(root / "tls.crt").read_bytes(),
+    )
+    token = root / "token"
+    if token.exists():
+        bearer = token.read_text().strip()
+        if not bearer:
+            raise ValueError("empty IAM token")
+        credentials = grpc.composite_channel_credentials(
+            credentials, grpc.access_token_call_credentials(bearer))
+    return grpc.secure_channel(env["FILER"], credentials)
+
+
 def ensure_s3(store):
     import grpc
     import iam_pb2 as pb
@@ -73,7 +91,7 @@ def ensure_s3(store):
         raise ValueError("invalid bucket")
     actions = [f"{op}:{bucket}" for op in ("Read", "Write", "List")]
     keys = store.get(name)
-    with grpc.insecure_channel(env["FILER"]) as channel:
+    with iam_channel() as channel:
         iam = SeaweedIdentityAccessManagementStub(channel)
         request = pb.GetUserRequest(username=user)
         try:

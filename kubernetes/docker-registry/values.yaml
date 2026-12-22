@@ -81,6 +81,8 @@ registry:
     managed: false
     identity: private-registry
     adminSecret: ""
+    # Managed mode only. Secret with ca.crt, tls.crt, tls.key and optional token.
+    iamClientSecret: ""
     isolationBucket: ""
     bucket: registry
     region: us-east-1

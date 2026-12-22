@@ -28,6 +28,7 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
     spec:
+      automountServiceAccountToken: false
       {{- if .Values.imagePullSecret.enabled }}
       imagePullSecrets:
         - name: {{ default (printf "%s-pull-secret" (include "common.names.fullname" .)) .Values.imagePullSecret.existingSecret | quote }}

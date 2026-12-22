@@ -5,9 +5,14 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
+from unittest.mock import patch
+
+import grpc
 
 from provision import client, ensure_http, ensure_s3
 from botocore.exceptions import ClientError
+from test_registry import exercise
+from test_transport import verify_transport
 
 
 class Store(dict):
@@ -28,6 +33,7 @@ def rejected(store):
     raise AssertionError("inconsistency accepted")
 
 
+@patch("provision.iam_channel", new=lambda: grpc.insecure_channel("127.0.0.1:28888"))
 def run():
     store = Store()
     ensure_http(store, "http")
@@ -41,6 +47,8 @@ def run():
                       REGION="us-east-1", IDENTITY="private-registry", TARGET="managed",
                       BUCKET="registry", OTHER="unrelated")
     path = Path(tempfile.mkdtemp(dir=".")).resolve()
+    verify_transport(path)
+    exercise(path, signing)
     config = path / "static.json"
     config.write_text(json.dumps({"identities": [
         dict(name=name, actions=actions, credentials=[dict(accessKey=k["accesskey"], secretKey=k["secretkey"])])
@@ -80,6 +88,7 @@ def run():
         rejected({})
         rejected({"managed": keys()})
         print("read/write, persistence, static users and drift PASS")
+        exercise(path, signing, saved)
     finally:
         proc.terminate()
         proc.wait(timeout=90)
@@ -89,4 +98,7 @@ if __name__ == "__main__":
     try:
         run()
     except Exception as exc:
-        raise SystemExit("FAIL " + type(exc).__name__) from None
+        import traceback
+        for frame in traceback.extract_tb(exc.__traceback__):
+            print(Path(frame.filename).name, frame.lineno)
+        raise SystemExit("FAIL " + type(exc).__name__ + " " + str(getattr(exc, "code", ""))) from None

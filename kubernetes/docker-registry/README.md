@@ -52,6 +52,29 @@ settings to generate a signing key once. For external S3 use
 `registry.s3.existingSecret` (keys `accesskey`, `secretkey`) with a
 pre-created bucket. External mode skips the legacy bucket Job.
 
+### External S3 without IAM provisioning
+
+```yaml
+imagePullSecret:
+  existingSecret: registry-images
+registry:
+  storageBackend: s3
+  s3:
+    existingSecret: registry-storage
+    bucket: registry
+    endpointOverride: https://s3.example.org
+    secure: true
+    region: us-east-1
+```
+
+Grant the storage identity access only to its bucket. No filer IAM client,
+admin Secret or custom runtime is needed. For new releases the signing Job
+uses Python's standard library. For migration, set registry.http.existingSecret
+to the original signing Secret and keep it externally managed before removing
+old inline values. Keep the same endpoint, bucket and root directory. Rotate
+external credentials by updating the reference or rolling the pods after
+the external Secret changes. Environment variables are read at pod startup.
+
 ### Managed S3 with Argo CD
 
 Build the runtime from this directory with
@@ -69,6 +92,7 @@ registry:
     bucket: registry
     identity: private-registry
     adminSecret: bucket-bootstrap
+    iamClientSecret: filer-client
     isolationBucket: "" # Set to an unrelated existing bucket for a denial check
 imagePullSecret:
   existingSecret: runtime-pull-secret
@@ -79,9 +103,13 @@ provision:
 Keep the current bucket, endpoint and root directory. Preserve the referenced
 Secrets independently before retiring inline parameters. The admin Secret
 must have accesskey and secretkey. Only the Job consumes it in managed mode.
-SeaweedFS 4.39 filer IAM uses GetUser/CreateUser on port 18888. This client
-requires a trusted isolated network with plaintext gRPC and no required JWT.
-Verify access controls before enabling it. Never expose filer IAM publicly.
+SeaweedFS 4.39 filer IAM uses GetUser/CreateUser on port 18888. Managed mode
+requires a separate Secret with ca.crt, tls.crt and tls.key for mutual TLS.
+Include a token key with a pre-issued bearer token when required by the filer.
+Use a certificate valid for the filer service DNS name. Verify the server
+requires authorization, configure token renewal outside the chart and test
+against the target IAM setup before migration. There is no plaintext fallback.
+Remove inline S3 keys from the target values and use distinct Secret names.
 
 Wave -2 creates RBAC and metadata-only Secrets. The wave -1 Sync hook
 initializes empty Secrets with resourceVersion preconditions. The default
@@ -99,10 +127,16 @@ For rollback before cleanup, revert the migration via Git and restore the
 previous parameter references. After cleanup restore verified Secret backups
 first. Preserve buckets, objects and the HTTP key throughout.
 
-Run `python3 test_render.py` here with Helm and PyYAML. Run test_provision.py
-from an isolated directory containing the 4.39 weed binary and generated
-iam_pb2 modules on PYTHONPATH with the runtime dependencies. It starts a
-loopback server and leaves a private temporary fixture directory for review.
+Run `python3 -B test_render.py` here with Helm and PyYAML. The fork workflow
+`registry-feature.yml` lists the exact integration prerequisites and checksums.
+The test uses loopback SeaweedFS 4.39 and Distribution 3.0.0, pushes an OCI
+image, restarts the Registry and verifies the manifest and blobs on both
+backends. Test credentials live only in a private temporary fixture directory
+and process memory. The local IAM fixture uses a test-only loopback channel.
+A separate TLS fixture verifies client certificate and bearer transport.
+Kubernetes Secret patching is mocked. Validate actual Argo CD reconciliation
+and RBAC separately. After successful tests the fork workflow publishes the
+runtime to ghcr.io/akatsukyy/registry-provision tagged with the commit SHA.
 
 `storage.cache.blobdescriptor` is intentionally not rendered because it can hide
 filesystem consistency issues during bootstrap/migrate writes.

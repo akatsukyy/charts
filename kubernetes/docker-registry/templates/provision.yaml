@@ -10,8 +10,17 @@
 {{- $names := list }}
 {{- if $http }}{{ $names = append $names $sign }}{{ end }}
 {{- if $managed }}
-{{- if or $s.existingSecret (eq $target $s.adminSecret) (eq $target $r.http.existingSecret) (eq $s.adminSecret (default $sign $r.http.existingSecret)) }}
-{{- fail "managed mode requires separate admin, managed and HTTP Secrets" }}
+{{- $admin := required "set registry.s3.adminSecret" $s.adminSecret }}
+{{- $iam := required "set registry.s3.iamClientSecret" $s.iamClientSecret }}
+{{- $protected := list $admin $iam $target (default $sign $r.http.existingSecret) }}
+{{- if .Values.imagePullSecret.enabled }}
+{{- $protected = append $protected (default (printf "%s-pull-secret" $base) .Values.imagePullSecret.existingSecret) }}
+{{- end }}
+{{- if or $s.existingSecret $s.accesskey $s.secretkey (ne (len $protected) (len (uniq $protected))) }}
+{{- fail "managed mode requires distinct Secret references and no inline S3 keys" }}
+{{- end }}
+{{- if or (not (regexMatch "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$" $s.bucket)) (eq $s.isolationBucket $s.bucket) }}
+{{- fail "invalid managed bucket or isolation target" }}
 {{- end }}
 {{- $names = append $names $target }}
 {{- end }}
@@ -81,6 +90,12 @@ spec:
     spec:
       serviceAccountName: {{ $name }}
       restartPolicy: Never
+      {{- if $managed }}
+      volumes:
+        - name: iam-client
+          secret:
+            secretName: {{ $s.iamClientSecret | quote }}
+      {{- end }}
       {{- if and .Values.imagePullSecret.enabled .Values.imagePullSecret.existingSecret }}
       imagePullSecrets:
         - name: {{ .Values.imagePullSecret.existingSecret | quote }}
@@ -92,6 +107,12 @@ spec:
           type: RuntimeDefault
       containers:
         - name: provision
+          {{- if $managed }}
+          volumeMounts:
+            - name: iam-client
+              mountPath: /var/run/registry-iam
+              readOnly: true
+          {{- end }}
           image: {{ if $managed }}{{ required "set provision.image" .Values.provision.image | quote }}{{ else }}{{ .Values.provision.httpImage | quote }}{{ end }}
           securityContext:
             allowPrivilegeEscalation: false
@@ -101,7 +122,7 @@ spec:
           command: ["python", "-B", "-c"]
           args:
             - |
-              {{- .Files.Get "provision.py" | nindent 14 }}
+              {{- required "provision.py missing from chart" (.Files.Get "provision.py") | nindent 14 }}
           env:
             {{- if $http }}
             - name: HTTP_NAME
