@@ -1,0 +1,136 @@
+{{- $r := .Values.registry }}
+{{- $s := $r.s3 }}
+{{- $managed := and (eq $r.storageBackend "s3") $s.managed }}
+{{- $http := not (or $r.http.existingSecret $r.http.secret) }}
+{{- if or $managed $http }}
+{{- $base := include "common.names.fullname" . }}
+{{- $name := printf "%s-provision" $base }}
+{{- $target := include "registry.s3.secretName" . }}
+{{- $sign := printf "%s-http" $base }}
+{{- $names := list }}
+{{- if $http }}{{ $names = append $names $sign }}{{ end }}
+{{- if $managed }}
+{{- if or $s.existingSecret (eq $target $s.adminSecret) (eq $target $r.http.existingSecret) (eq $s.adminSecret (default $sign $r.http.existingSecret)) }}
+{{- fail "managed mode requires separate admin, managed and HTTP Secrets" }}
+{{- end }}
+{{- $names = append $names $target }}
+{{- end }}
+{{- range $names }}
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: {{ . }}
+  namespace: {{ $.Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/sync-options: ServerSideApply=true,Prune=false,Delete=false
+    helm.sh/resource-policy: keep
+---
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: {{ $names | toJson }}
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/sync-wave: "-1"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+spec:
+  activeDeadlineSeconds: 300
+  backoffLimit: 0
+  template:
+    spec:
+      serviceAccountName: {{ $name }}
+      restartPolicy: Never
+      {{- if and .Values.imagePullSecret.enabled .Values.imagePullSecret.existingSecret }}
+      imagePullSecrets:
+        - name: {{ .Values.imagePullSecret.existingSecret | quote }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: provision
+          image: {{ if $managed }}{{ required "set provision.image" .Values.provision.image | quote }}{{ else }}{{ .Values.provision.httpImage | quote }}{{ end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          command: ["python", "-B", "-c"]
+          args:
+            - |
+              {{- .Files.Get "provision.py" | nindent 14 }}
+          env:
+            {{- if $http }}
+            - name: HTTP_NAME
+              value: {{ $sign | quote }}
+            {{- end }}
+            {{- if $managed }}
+            - name: TARGET
+              value: {{ $target | quote }}
+            - name: IDENTITY
+              value: {{ required "set registry.s3.identity" $s.identity | quote }}
+            - name: ENDPOINT
+              value: {{ default (include "registry.s3.endpoint" .) $s.endpointOverride | quote }}
+            - name: FILER
+              value: {{ printf "%s.%s.svc.cluster.local:%v" .Values.seaweedfs.filerServiceName .Values.seaweedfs.namespace .Values.seaweedfs.grpcPort | quote }}
+            - name: REGION
+              value: {{ $s.region | quote }}
+            - name: BUCKET
+              value: {{ $s.bucket | quote }}
+            - name: OTHER
+              value: {{ $s.isolationBucket | quote }}
+            - name: ADMIN_ACCESS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "set registry.s3.adminSecret" $s.adminSecret | quote }}
+                  key: accesskey
+            - name: ADMIN_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $s.adminSecret | quote }}
+                  key: secretkey
+            {{- end }}
+{{- end }}

@@ -1,0 +1,6 @@
+FROM python:3.12-slim
+WORKDIR /opt/iam
+RUN pip install --no-cache-dir boto3==1.38.46 grpcio-tools==1.71.0 grpcio==1.71.0
+ADD --checksum=sha256:1a98b16a9991d80c6629b2205e746d8ac5b65d65474246410db4358f4a726817 https://raw.githubusercontent.com/seaweedfs/seaweedfs/4.39/weed/pb/iam.proto /opt/iam/iam.proto
+RUN python -m grpc_tools.protoc -I. --python_out=. --grpc_python_out=. iam.proto
+USER 65532

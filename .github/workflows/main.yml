@@ -968,7 +968,8 @@ jobs:
 
 
   release_helm_charts:
-    if: ${{ !failure() && !cancelled() && github.ref_name == 'main' && github.event_name != 'workflow_dispatch' && needs.check_charts.outputs.no_ci != 'true' && needs.check_charts.outputs.changed_charts != '' }}
+    # Publishing below targets hard-coded upstream remotes.
+    if: ${{ github.repository == 'svtechnmaa/charts' && !failure() && !cancelled() && github.ref_name == 'main' && github.event_name != 'workflow_dispatch' && needs.check_charts.outputs.no_ci != 'true' && needs.check_charts.outputs.changed_charts != '' }}
     runs-on: ubuntu-dind
     needs: 
       - check_charts

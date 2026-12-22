@@ -45,12 +45,64 @@ registry:
     secret: "<stable-random-secret>"
 ```
 
-`registry.http.secret` must be a stable random value for each release. Generate
-one with `openssl rand -hex 32`.
+The examples above use legacy inline parameters. Prefer existing Secrets
+or automatic initialization to keep credentials out of render output.
+Use `registry.http.existingSecret` (key `httpSecret`) or omit both HTTP
+settings to generate a signing key once. For external S3 use
+`registry.s3.existingSecret` (keys `accesskey`, `secretkey`) with a
+pre-created bucket. External mode skips the legacy bucket Job.
 
-S3 credentials and the registry HTTP secret are rendered into Kubernetes
-Secrets and injected into the registry container through environment variables.
-They are not written into the registry ConfigMap.
+### Managed S3 with Argo CD
+
+Build the runtime from this directory with
+`docker build -f Dockerfile.provision -t "$IMAGE" .` and supply a tested
+digest accessible to the cluster. The chart embeds provision.py in the Job.
+Use an existing image pull Secret for a private runtime.
+
+```yaml
+registry:
+  storageBackend: s3
+  http:
+    existingSecret: existing-signing-key
+  s3:
+    managed: true
+    bucket: registry
+    identity: private-registry
+    adminSecret: bucket-bootstrap
+    isolationBucket: "" # Set to an unrelated existing bucket for a denial check
+imagePullSecret:
+  existingSecret: runtime-pull-secret
+provision:
+  image: "<approved-runtime@sha256:digest>"
+```
+
+Keep the current bucket, endpoint and root directory. Preserve the referenced
+Secrets independently before retiring inline parameters. The admin Secret
+must have accesskey and secretkey. Only the Job consumes it in managed mode.
+SeaweedFS 4.39 filer IAM uses GetUser/CreateUser on port 18888. This client
+requires a trusted isolated network with plaintext gRPC and no required JWT.
+Verify access controls before enabling it. Never expose filer IAM publicly.
+
+Wave -2 creates RBAC and metadata-only Secrets. The wave -1 Sync hook
+initializes empty Secrets with resourceVersion preconditions. The default
+wave changes the Deployment Secret references. Do not force-replace Secrets.
+Verify Argo CD preserves Job-owned data and reports no drift. Failed hooks
+are retained until the next sync. Native Helm upgrades with a retained
+Job can encounter immutable fields. Use Argo CD for this lifecycle.
+
+If IAM and Secret state diverge, stop and reconcile from a verified backup.
+Creation across the two APIs is non-atomic. Never overwrite a conflicting
+identity. Confirm bucket isolation, old image digests, push/pull and a second
+sync before retiring obsolete parameters. With prune disabled, explicitly
+review the orphaned legacy Job and Secrets. Retain the Job's admin reference.
+For rollback before cleanup, revert the migration via Git and restore the
+previous parameter references. After cleanup restore verified Secret backups
+first. Preserve buckets, objects and the HTTP key throughout.
+
+Run `python3 test_render.py` here with Helm and PyYAML. Run test_provision.py
+from an isolated directory containing the 4.39 weed binary and generated
+iam_pb2 modules on PYTHONPATH with the runtime dependencies. It starts a
+loopback server and leaves a private temporary fixture directory for review.
 
 `storage.cache.blobdescriptor` is intentionally not rendered because it can hide
 filesystem consistency issues during bootstrap/migrate writes.
@@ -88,7 +140,7 @@ seaweedfs:
   filerPort: 8888
 ```
 
-In `s3` mode, the chart renders the bucket creation Job.
+Legacy inline S3 mode renders the bucket creation Job.
 
 ## Filesystem Backend
 

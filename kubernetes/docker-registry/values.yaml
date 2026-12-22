@@ -2,6 +2,7 @@ global:
   imageRegistry: ""
 
 imagePullSecret:
+  existingSecret: ""
   enabled: true
   registry: ghcr.io
   username: ""
@@ -35,9 +36,10 @@ registry:
       disable: true
 
   http:
+    existingSecret: ""
     addr: ":5000"
     # Stable random secret used by the registry to sign client-side state.
-    # Generate one with: openssl rand -hex 32
+    # Leave both secret and existingSecret empty to initialize once at sync.
     secret: ""
     headers:
       XContentTypeOptions: "[nosniff]"
@@ -75,6 +77,11 @@ registry:
   # Used only when registry.storageBackend=s3
   # -------------------------------------------------------------------------
   s3:
+    existingSecret: ""
+    managed: false
+    identity: private-registry
+    adminSecret: ""
+    isolationBucket: ""
     bucket: registry
     region: us-east-1
     secure: false
@@ -153,3 +160,8 @@ seaweedfs:
   protocol: http
   filerServiceName: seaweedfs-filer-client
   filerPort: 8888
+  grpcPort: 18888
+
+provision:
+  image: ""
+  httpImage: python:3.12-slim

@@ -1,3 +1,8 @@
+{{- define "registry.s3.secretName" -}}
+{{- $suffix := ternary "managed-s3" "s3" .Values.registry.s3.managed -}}
+{{- default (printf "%s-%s" (include "common.names.fullname" .) $suffix) .Values.registry.s3.existingSecret -}}
+{{- end -}}
+
 {{/*
 SeaweedFS S3 endpoint
 */}}

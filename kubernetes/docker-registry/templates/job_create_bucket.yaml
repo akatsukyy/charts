@@ -1,4 +1,4 @@
-{{- if eq (.Values.registry.storageBackend | default "s3") "s3" }}
+{{- if and (eq .Values.registry.storageBackend "s3") (not .Values.registry.s3.managed) (not .Values.registry.s3.existingSecret) }}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -20,7 +20,7 @@ spec:
       restartPolicy: OnFailure
       {{- if .Values.imagePullSecret.enabled }}
       imagePullSecrets:
-        - name: {{ include "common.names.fullname" . }}-pull-secret
+        - name: {{ default (printf "%s-pull-secret" (include "common.names.fullname" .)) .Values.imagePullSecret.existingSecret | quote }}
       {{- end }}
       containers:
         - name: create-bucket
