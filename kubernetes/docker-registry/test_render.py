@@ -58,6 +58,7 @@ print("external PASS")
 legacy = render("registry.http.secret=dummy,registry.s3.accesskey=dummy,registry.s3.secretkey=dummy")
 assert refs(legacy)[1].endswith("-s3") and "Role" not in legacy
 assert legacy["Job"]["metadata"]["name"].endswith("-create-bucket")
+assert legacy["Job"]["spec"]["template"]["metadata"]["labels"]["helm.sh/chart"] == "docker-registry-1.3.0"
 print("legacy PASS")
 fs = render("registry.storageBackend=filesystem")
 assert len(refs(fs)) == 1 and "PersistentVolumeClaim" in fs

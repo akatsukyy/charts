@@ -68,4 +68,11 @@ jobs:
           docker build --label "org.opencontainers.image.source=https://github.com/akatsukyy/charts" -t "$image" - < Dockerfile.provision
           docker run --network none --read-only "$image" python -B -c 'import boto3, grpc, iam_pb2_grpc'
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker push "$image"
+          # Retry transient GHCR blob visibility errors with the same local image.
+          for delay in 0 10 30; do
+            sleep "$delay"
+            if docker push "$image" && docker buildx imagetools inspect "$image"; then
+              exit 0
+            fi
+          done
+          exit 1

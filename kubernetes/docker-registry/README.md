@@ -175,6 +175,9 @@ seaweedfs:
 ```
 
 Legacy inline S3 mode renders the bucket creation Job.
+Its immutable Pod template retains the 1.3.0 chart label to allow upgrading
+an existing completed Job. The Job object's own metadata tracks the current
+chart version. Avoid changing legacy Job inputs during this upgrade.
 
 ## Filesystem Backend
 
